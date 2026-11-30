@@ -1,0 +1,18 @@
+# 运行时产物绝不进仓库（都在 $DSH_HOME/bili-live/ 下，不在这里，但防手滑）
+node_modules/
+dist/
+*.log
+*.jsonl
+*.enc.json
+master-key.dpapi
+bili_credential.json
+state/
+live-chat/
+highlights/
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

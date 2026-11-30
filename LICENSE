@@ -1,6 +1,9 @@
 MIT License
 
-Copyright (c) 2026 Nishaven
+Copyright (c) 2026 dsh-bili-danmaku-node contributors
+
+基于 dsh-bili-danmaku-lite（Copyright (c) n0y0t，MIT）的功能规格重写；
+协议层参照 bilibili-api-python（MIT）与公开的 B站 Web 端行为。
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

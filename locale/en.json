@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Bilibili live danmaku (pure Node)",
+    "description": "Read Bilibili live-room chat, send danmaku only after the user allows it, idle-watch a room, and optionally auto-chat with AI or transcribe the stream audio. No Python needed — the danmaku stream and send path run inside the DSH process, so it is ready after install and near-zero CPU when idle. Entering a room and whether to speak stay in human hands: the allowlist and the send master switch live in Settings → \"Bilibili live (Node)\"."
+  }
+}

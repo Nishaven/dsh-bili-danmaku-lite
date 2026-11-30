@@ -1,0 +1,68 @@
+{
+  "name": "dsh-bili-danmaku-node",
+  "version": "0.1.0",
+  "description": "DSH B站直播弹幕插件（纯 Node 版）：看弹幕、授权发弹幕、挂机听、可选 AI 自动陪聊与可选语音转写；核心零 Python，装完即用，闲时几乎不占 CPU。",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nishaven/dsh-bili-danmaku-lite.git"
+  },
+  "homepage": "https://github.com/Nishaven/dsh-bili-danmaku-lite#readme",
+  "bugs": {
+    "url": "https://github.com/Nishaven/dsh-bili-danmaku-lite/issues"
+  },
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "lib",
+    "vendor",
+    "locale",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "icon.svg",
+    "test"
+  ],
+  "engines": {
+    "dsh": ">=0.1.7-rc.1",
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-settings-plugins"
+      ]
+    }
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "bilibili",
+    "bilibili-live",
+    "danmaku",
+    "ai-chatbot",
+    "live-chat",
+    "node",
+    "lightweight"
+  ]
+}

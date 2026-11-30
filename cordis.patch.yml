@@ -1,0 +1,9 @@
+# dsh-bili-danmaku-node 的 bundle patch：只往配置树里插一条，默认全关。
+# 真正的用户配置在插件家目录（$DSH_HOME/bili-live/config.json）里，这里只给默认值。
+- insert:
+    - id: bili-live-node
+      name: dsh-bili-danmaku-node
+      config:
+        sendEnabled: false
+        autoChat:
+          enabled: false

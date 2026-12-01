@@ -370,6 +370,7 @@ function registerTools() {
         watchers.delete(r)
         stopped.push({ room_id: r, changed: true, message: '已收工' })
       }
+      dropWatchingIntent(targets) // 手动停 = 撤掉意图，重启后不该自己活过来
       return { ok: true, stopped }
     },
   })
@@ -1106,6 +1107,7 @@ function registerRoutes() {
     if (action === 'stop') {
       const w = watchers.get(Number(roomId))
       if (w) { await w.stop('stop_flag'); watchers.delete(Number(roomId)) }
+      dropWatchingIntent([Number(roomId)]) // 设置页点停 = 撤销意图，否则 90 秒后会被自动接挂复活
       return sendJson(res, 200, { ok: true, action: 'stop', room_id: roomId })
     }
     const b = await ensureBili()
@@ -1150,6 +1152,7 @@ function registerRoutes() {
  */
 const runtime = {
   timer: null,
+  resumeTimer: null,
   tickCount: 0,
   startedAt: 0,
   restarts: 0,
@@ -1162,6 +1165,16 @@ function startTicker() {
   const A = store.cfg.autoChat
   runtime.tickCount = 0
   runtime.startedAt = Date.now()
+  // 每 90 秒照看一次「意图表」：宿主重启后、或房间晚点开播时，自动把挂机接上。
+  // 没这个的话用户就得每次重启后手动重连 —— 表现上就像「又没连上」。
+  runtime.resumeTimer = setInterval(() => {
+    if (runtime.restarting) return
+    const want = loadWatchingIntent()
+    if (!want.length) return
+    if (want.every((room) => watchers.get(room)?.alive)) return
+    resumeFromIntent('自动接挂').catch((e) => log('自动接挂出错：' + String(e?.message ?? e)))
+  }, 90_000)
+  try { if (typeof runtime.resumeTimer.unref === 'function') runtime.resumeTimer.unref() } catch { /* 没有 */ }
   runtime.timer = setInterval(() => {
     if (autoState.busy) {
       // busy 卡了很久 = 上一次 tick 没回来（老版本会这样永久哑掉）—— 强制解锁并记录
@@ -1188,7 +1201,9 @@ function startTicker() {
 
 function stopTicker() {
   if (runtime.timer) clearInterval(runtime.timer)
+  if (runtime.resumeTimer) clearInterval(runtime.resumeTimer)
   runtime.timer = null
+  runtime.resumeTimer = null
 }
 
 /** 拆掉运行态（不动磁盘上的配置/放行名单/凭证） */
@@ -1207,6 +1222,7 @@ async function restartRuntime({ reason = '手动重启', resume = true } = {}) {
   if (runtime.restarting) return { ok: false, error: '上一次重启还没结束' }
   runtime.restarting = true
   const wasWatching = [...watchers.keys()]
+  let resumed = []
   try {
     log('── 重启本插件运行时（' + reason + '）：在挂 ' + (wasWatching.join(',') || '无') + ' ──')
     teardownRuntime('restart')
@@ -1218,11 +1234,20 @@ async function restartRuntime({ reason = '手动重启', resume = true } = {}) {
     autoState.busy = false
     autoState.busySince = 0
     autoState.lastError = ''
+    // 每房间的开口计数也归零 —— 「回到初始状态」不该留着上一轮的节流记忆
+    for (const k of Object.keys(autoState)) if (/^r\d+$/.test(k)) delete autoState[k]
     throttleHit.clear()
     try { qrLogin?.reset() } catch { /* 没在用 */ }
     try { await bili.bootstrap(); bootstrapped = true } catch (e) { log('重启预热失败（不致命）：' + String(e?.message ?? e)) }
     startTicker()
-    const resumed = resume ? await resumeWatchedRooms(wasWatching) : []
+    if (resume) {
+      resumed = await resumeFromIntent('重启恢复')
+    } else {
+      // 勾掉「自动接回」= 这次重启后有意让它停着。
+      // 必须同时撤掉意图，否则 90 秒看门狗会照表偷偷接回来，那个勾选就成了摆设。
+      resumed = []
+      if (wasWatching.length) { dropWatchingIntent(wasWatching); log('按选择撤掉挂机意图：' + wasWatching.join(',')) }
+    }
     runtime.restarts++
     runtime.lastRestart = localTs()
     log('── 重启完成：tick ' + store.cfg.autoChat.tickSec + 's，恢复挂机 ' + (resumed.join(',') || '无') + '（第 ' + runtime.restarts + ' 次）──')
@@ -1245,7 +1270,11 @@ async function restartRuntime({ reason = '手动重启', resume = true } = {}) {
 /* ────────────────────────── 挂机：统一的起法（工具/路由/重启共用） ────────────────────────── */
 
 async function startWatcher({ room, info, webhook = '', wakeCooldown, judgeSec, maxWakesPerHour, anchor, mid, persist }) {
-  if (watchers.has(room)) return { ok: true, status: 'already_running', room_id: room, worker: watchers.get(room).snapshot() }
+  const prevLive = watchers.get(room)
+  if (prevLive && prevLive.alive) return { ok: true, status: 'already_running', room_id: room, worker: prevLive.snapshot() }
+  // 之前那条已经死了（下播自停 / 宿主重启的残骸）—— 必须先摘掉，
+  // 否则会一直返回 already_running 而永远是死的，看起来就像「连不上」。
+  if (prevLive) { try { await prevLive.stop('reap') } catch { /* gone */ } watchers.delete(room) }
   const dir = join(WATCH_ROOT, String(room))
   // 重启恢复时沿用原参数；新起的用调用方给的
   const prev = persist ? (store.readJson(join(dir, 'watch.json'), null) || {}) : null
@@ -1265,21 +1294,54 @@ async function startWatcher({ room, info, webhook = '', wakeCooldown, judgeSec, 
   store.ensureDirs()
   await w.start()
   watchers.set(room, w)
+  addWatchingIntent(room)
   return { ok: true, status: 'started', room_id: room, worker: w.snapshot() }
 }
 
-/** 重启后把「刚才在挂 + 仍在放行 + 仍在播」的房间接上 */
-async function resumeWatchedRooms(wasWatching) {
+/**
+ * 挂机意图表（state/plugin-state.json 的 watching）
+ *   = 当前活着的房间 ∪ 意图里仍在放行但暂时没开播的房间
+ * 目的：宿主重启后自动接挂，用户不必每次重连（此前每重启一次就静默断挂，白丢弹幕）。
+ * 房间暂时没开播时**保留意图**，等它开播由 resumeTimer 接上。
+ */
+function loadWatchingIntent() {
+  try { return (store.pluginState().watching || []).map(Number).filter(Boolean) } catch { return [] }
+}
+
+function saveWatchingIntent(list) {
+  try {
+    const st = store.pluginState()
+    st.watching = [...new Set((list || []).map(Number))]
+    store.savePluginState(st)
+  } catch (e) { log('写挂机意图失败：' + String(e?.message ?? e)) }
+}
+
+/** 明确记住「要挂这间」（用户要求挂机 / 重启恢复时调用） */
+function addWatchingIntent(room) {
+  saveWatchingIntent([...loadWatchingIntent(), Number(room)])
+}
+
+/** 手动收工：先撤意图再同步，否则会被 resumeTimer 复活 */
+function dropWatchingIntent(rooms) {
+  const kill = new Set(rooms.map(Number))
+  saveWatchingIntent(loadWatchingIntent().filter((r) => !kill.has(r)))
+}
+
+/** 按意图表接挂：仍在放行且已开播才接；没开播保留意图等下次 */
+async function resumeFromIntent(reason) {
+  const want = loadWatchingIntent()
+  if (!want.length) return []
   const resumed = []
-  for (const room of wasWatching) {
+  for (const room of want) {
+    if (watchers.get(room)?.alive) { resumed.push(room); continue }
     try {
-      const info = await bili.roomInfo(Number(room)).catch(() => null)
-      const gate = await store.allowCheck(Number(room), info)
-      if (!gate.ok) { log('重启恢复：房间 ' + room + ' 已不在放行名单，跳过'); continue }
-      if (!info || info.live_status !== 1) { log('重启恢复：房间 ' + room + ' 没开播，跳过'); continue }
-      const r = await startWatcher({ room: Number(room), info, persist: true })
-      if (r.ok) resumed.push(Number(room))
-    } catch (e) { log('重启恢复失败 ' + room + '：' + String(e?.message ?? e)) }
+      const info = await bili.roomInfo(room).catch(() => null)
+      const gate = await store.allowCheck(room, info)
+      if (!gate.ok) { log(`${reason}：房间 ${room} 不在放行名单，撤销意图`); dropWatchingIntent([room]); continue }
+      if (!info || info.live_status !== 1) { log(`${reason}：房间 ${room} 没开播，保留意图等开播`); continue }
+      const r = await startWatcher({ room, info, persist: true })
+      if (r.ok) { resumed.push(room); log(`${reason}：已接挂房间 ${room}`) }
+    } catch (e) { log(`${reason} 失败 ${room}：` + String(e?.message ?? e)) }
   }
   return resumed
 }
@@ -1293,11 +1355,20 @@ export function apply(pluginCtx) {
   if (!existsSync(store.dirs.allow)) store.saveAllow({ enforce: true, rooms: {} })
   log('插件启动（纯 Node）：home=' + HOME + ' node=' + process.version)
   for (const n of (hostDeps.notes || [])) log('宿主依赖：' + n)
-  ensureBili().catch((e) => log('预热 B站 连接失败（不致命）：' + String(e?.message ?? e)))
 
   registerTools()
   registerRoutes(ctx)
   startTicker()
+
+  // 预热完立刻按意图表接挂（不等 resumeTimer 的 90 秒）—— 宿主重启后自助恢复。
+  ensureBili()
+    .then(() => {
+      const want = loadWatchingIntent()
+      if (want.length) log('发现挂机意图：' + want.join(',') + ' —— 尝试接挂')
+      return resumeFromIntent('启动接挂')
+    })
+    .then((resumed) => { if (resumed?.length) log('启动接挂完成：' + resumed.join(',')) })
+    .catch((e) => log('启动接挂失败（不致命，90 秒后定时器会再试）：' + String(e?.message ?? e)))
 
   // ⚠️ cordis 会立刻调用 effect 回调拿 disposer —— 写成 () => teardown() 会在启动时就拆掉运行时
   try { ctx.effect(() => () => teardownRuntime('plugin_unload')) } catch { /* 没 effect 也不炸 */ }

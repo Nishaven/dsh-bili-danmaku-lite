@@ -17,6 +17,7 @@
 | **申请进入某房间** | 模型 | 只写一条待批申请，**放行必须人来点** |
 | **挂着听** | 模型或设置页 | 进程内管理器收弹幕写 hint，够得着时 POST 到 **webhook 白名单** 里的地址 |
 | **自动陪聊** | 设置页开关 | 定时读增量弹幕（有转录时也读）→ 调一次宿主模型判断要不要接话 → 写进队列由管理器按节流发 |
+| **进场欢迎** | 设置页开关 | 有人进直播间就欢迎，来一个欢迎一个（不限次数/间隔）。新面孔与名单里的老观众各用一套 A字段+ID+B字段 模板（如「欢迎XXX老战友进入直播间」） |
 | **听声音 / 语音转写**（可选） | 模型或设置页 | 纯 Node 驱动 ffmpeg + whisper-cli；**只转文字，不发弹幕**；默认只留最近 5 分钟 |
 | **高光时间点**（可选） | 设置页 + 模型查询 | 离线读本机日志算「哪一段弹幕突然变密」，输出脱敏索引给模型查 |
 
@@ -136,7 +137,8 @@ DPAPI 不可用时（非 Windows / PowerShell 被策略禁）自动退回本机�
     "tickSec": 20, "windowSec": 150,
     "minLines": 2, "minGapSec": 240, "perHour": 8, "maxChars": 60
   },
-  "audio": { "model": "small", "device": "auto", "window": 15, "overlap": 2, "keep": 300 }
+  "audio": { "model": "small", "device": "auto", "window": 15, "overlap": 2, "keep": 300 },
+  "welcome": { "enabled": false, "template": "欢迎{name}（ID:{uid}）进入直播间", "veteranTemplate": "欢迎{name}（ID:{uid}）老战友进入直播间", "coolSec": 600 }
 }
 ```
 

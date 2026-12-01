@@ -21,6 +21,7 @@ import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { BiliLive, parseDanmaku } from './lib/bili.mjs'
+import { parseEnter, renderWelcome } from './lib/enter.mjs'
 import { LiveFeed } from './lib/feed.mjs'
 import { Store, localTs, parseLocalTs, DEFAULTS } from './lib/store.mjs'
 import { RoomWatcher } from './lib/watcher.mjs'
@@ -126,7 +127,13 @@ async function doSend({ roomRaw, text, confirm }) {
       ? { ...base, error: `同一房间 60 秒只能发 1 条，还差 ${base.cooldown_remaining} 秒；连着被拦 ${hit.n} 次了 —— 别再试，等冷却过了或换思路。` }
       : { ...base, error: `同房间 60 秒冷却，还差 ${base.cooldown_remaining} 秒` }
   }
-  // 6) 草稿（confirm=false 不真发，但写日志）
+  // 6) 总开关：真发之前必须过。放在这里而不是只放在工具/路由里 ——
+  //    挂机队列（自动陪聊、进场欢迎）直接调 doSend，绕得开上层检查。
+  if (confirm && !store.cfg.sendEnabled) {
+    store.logSend({ ts: localTs(), result: 'rejected_switch_off', room_id: room, text: t })
+    return { ok: false, status: 'rejected_switch_off', error: '发弹幕的总开关是关的（先看后发）。要发去设置页打开「允许发弹幕」。' }
+  }
+  // 7) 草稿（confirm=false 不真发，但写日志）
   if (!confirm) {
     store.logSend({ ts: localTs(), result: 'draft', room_id: room, anchor, text: t, total_sent_to_room: store.totalSentToRoom(room) })
     return { ok: true, status: 'draft', room_id: room, text: t, hint: '这是草稿。真要发就再调一次带 confirm=true（且总开关「允许发弹幕」开着）。' }
@@ -167,7 +174,7 @@ async function snapshotFeed(room, seconds, maxItems = 40) {
   const gate = await store.allowCheck(real, await b.roomInfo(real).catch(() => null))
   if (!gate.ok) return { ...gate }
   const start = Date.now()
-  const danmaku = [], gifts = [], superchats = []
+  const danmaku = [], gifts = [], superchats = [], entries = []
   const counts = { danmaku: 0, gift: 0, superchat: 0, enter: 0, follow: 0 }
   const eventsSeen = {}
   const online = []
@@ -181,7 +188,16 @@ async function snapshotFeed(room, seconds, maxItems = 40) {
         if (danmaku.length < 200) danmaku.push({ t: Math.round((d.ts * 1000 - start) / 1000), uid: d.uid, uname: d.uname, text: d.text, medal: d.medal })
       } else if (cmd === 'SEND_GIFT') { counts.gift++; if (gifts.length < 20) gifts.push({ uname: data?.data?.uname, gift: data?.data?.giftName, num: data?.data?.num }) }
       else if (cmd === 'SUPER_CHAT_MESSAGE') { counts.superchat++; if (superchats.length < 10) superchats.push({ uname: data?.data?.user_info?.uname, text: data?.data?.message, price: data?.data?.price }) }
-      else if (cmd === 'INTERACT_WORD' || cmd === 'INTERACT_WORD_V2') { const mt = Number(data?.data?.msg_type ?? data?.data?.type ?? 1); if (mt === 2) counts.follow++; else counts.enter++ }
+      else if (cmd === 'INTERACT_WORD' || cmd === 'INTERACT_WORD_V2') {
+        // 旧代码读 data.data.msg_type —— B站 改成 protobuf 后那字段已不存在，
+        // 导致 follow 永远是 0、进场名单全空。现在走 enter.mjs 解码。
+        const e = parseEnter(cmd, data)
+        if (e) {
+          if (e.action === 'follow') counts.follow++
+          else counts.enter++
+          if (entries.length < 30) entries.push({ t: Math.round((Number(e.ts) * 1000 - start) / 1000), uid: e.uid, uname: e.uname, action: e.action, medal: e.hasMedal ? (e.medalName || e.medalLevel || true) : null })
+        }
+      }
       else if (cmd === 'ONLINE_RANK_COUNT') { online.push(data?.data?.count) }
     },
   })
@@ -193,6 +209,7 @@ async function snapshotFeed(room, seconds, maxItems = 40) {
     error: null, counts, events_seen: eventsSeen, online: online.slice(-5),
     danmaku: danmaku.slice(-maxItems),
     gifts, superchats,
+    entries,   // 这段时间谁进来了（新人判定看挂机账本，这里只报事实）
   }
 }
 

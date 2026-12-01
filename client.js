@@ -245,6 +245,53 @@ window.__ModuleLoader__.load({
           h('div', { className: 'bn-mut' }, '同一房间 60 秒只能发 1 条。发出去删不掉 —— 每次（含草稿/被拦/失败）都写进 logs/danmaku.jsonl。'),
         ),
 
+        // ── 进场欢迎（来了就欢迎：新面孔/老战友两套 A字段+ID+B字段）
+        (() => {
+          const W = (cfg && cfg.welcome) || {}
+          const tNew = String(W.template || '欢迎{name}（ID:{uid}）进入直播间')
+          const tVet = String(W.veteranTemplate || '欢迎{name}（ID:{uid}）老战友进入直播间')
+          const watching = (st.watching || []).find((w) => w.alive)
+          const prev = (t) => t.replace(/\{uid\}|\{id\}/g, '12345678').replace(/\{name\}|\{uname\}/g, '示例观众').replace(/\{[^}]{0,20}\}/g, '')
+          return h('div', { className: 'bn-card' },
+            h('div', { className: 'bn-h' }, '进场欢迎',
+              W.enabled ? h(Tag, { ok: true }, '开着') : h(Tag, { ok: false }, '关着'),
+              W.enabled && !cfg.sendEnabled ? h(Tag, { ok: false }, '总开关没开，发了也发不出') : null,
+            ),
+            h('div', { className: 'bn-mut' },
+              '有人进直播间就欢迎，来一个欢迎一个（不限次数、不限间隔）。插件按本机名单区分新旧：'
+              + '第一次见的用「欢迎」模板，名单里认得的用「老战友」模板。'),
+            h(Field, { label: '启用' },
+              h('input', { type: 'checkbox', checked: Boolean(W.enabled), onChange: (e) => saveCfg({ welcome: { enabled: e.target.checked } }) }),
+              h('span', { className: 'bn-mut' }, '还要「允许发弹幕」开着才会真发')),
+            h(Field, { label: '新面孔模板' },
+              h('input', { className: 'bn-in bn-w', value: tNew,
+                placeholder: '欢迎{name}（ID:{uid}）进入直播间',
+                onChange: (e) => setCfg({ ...cfg, welcome: { ...W, template: e.target.value } }),
+                onBlur: () => saveCfg({ welcome: { template: (cfg.welcome || {}).template } }) }),
+              h('span', { className: 'bn-mut' }, '{name}=昵称 {uid}=ID')),
+            h('div', { className: 'bn-mut' }, '预览：' + prev(tNew)),
+            h(Field, { label: '老战友模板' },
+              h('input', { className: 'bn-in bn-w', value: tVet,
+                placeholder: '欢迎{name}（ID:{uid}）老战友进入直播间',
+                onChange: (e) => setCfg({ ...cfg, welcome: { ...W, veteranTemplate: e.target.value } }),
+                onBlur: () => saveCfg({ welcome: { veteranTemplate: (cfg.welcome || {}).veteranTemplate } }) }),
+              h('span', { className: 'bn-mut' }, '名单里认得的观众用这句')),
+            h('div', { className: 'bn-mut' }, '预览：' + prev(tVet)),
+            h(Field, { label: '防刷屏' },
+              h('input', { className: 'bn-in', style: { minWidth: 60 }, type: 'number', value: W.coolSec ?? 600, onChange: (e) => setCfg({ ...cfg, welcome: { ...W, coolSec: Number(e.target.value) } }) }),
+              h('span', { className: 'bn-mut' }, '秒内同一人再进场不重复欢迎'),
+              h('button', { className: 'bn-btn', disabled: busy !== '', onClick: () => saveCfg({ welcome: { coolSec: (cfg.welcome || {}).coolSec ?? 600 } }) }, '保存')),
+            h('div', { className: 'bn-mut' },
+              '不限每小时句数、不限两句间隔（已按需求移除）。唯一的节奏来自 B站 平台硬限：'
+              + '每房间 60 秒 1 条 —— 多条欢迎会排队，按每分钟一条依次发出，不会丢。'),
+            watching ? h('div', { className: 'bn-mut' },
+              '当前：进场 ' + (watching.entry_count || 0) + ' 人次，已欢迎 ' + (watching.welcomed_count || 0)
+              + '，名单里认得 ' + (watching.known_users ?? '?') + ' 人')
+              : null,
+            h('div', { className: 'bn-mut' }, 'B站 弹幕上限 40 字：昵称太长时插件会先保住 ID、截短昵称。'),
+          )
+        })(),
+
         // ── webhook 白名单
         h('div', { className: 'bn-card' },
           h('div', { className: 'bn-h' }, '挂机叫醒 · webhook 白名单'),

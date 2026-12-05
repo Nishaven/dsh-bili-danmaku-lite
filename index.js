@@ -53,8 +53,19 @@ let bootstrapped = false
 async function ensureBili() {
   // 凭证文件可能被外部改过：每 60s 重载一次
   if (!bootstrapped) { await bili.bootstrap(); bootstrapped = true }
-  bili.credential = store.loadCredential()
+  const changed = JSON.stringify(bili.credential) !== JSON.stringify(store.loadCredential())
+  if (changed) { bili.credential = store.loadCredential(); bili.credentialExpired = false; bili._loginCheckedAt = 0 }
   if (!bili.jar.buvid3 && bili.credential.buvid3) bili.jar.buvid3 = bili.credential.buvid3
+  // 登录态巡检（10 分钟缓存）：过期 → feed 降级匿名，并写进 hint 供设置页可见
+  if (bili.credential.sessdata) {
+    try {
+      const ok = await bili.isLogin()
+      if (ok !== ensureBili._lastLogin) {
+        ensureBili._lastLogin = ok
+        log(ok ? '登录态正常' : '登录态失效：凭证已过期 —— 弹幕改匿名只读，发言/欢迎会失败，请重新扫码登录')
+      }
+    } catch { /* nav 暂时打不通不影响连接 */ }
+  }
   return bili
 }
 
@@ -566,9 +577,11 @@ function registerTools() {
       let login = false
       try { login = await b.isLogin() } catch { /* 当未登录 */ }
       const probe = asrProbe({ home: HOME, cfg: store.cfg })
+      const degraded = b.credentialExpired
       return {
         ok: apiOk, home: HOME, api_ok: apiOk, api_error: apiErr || undefined,
         has_credential: store.hasCredential(), logged_in: login,
+        credential_degraded: degraded,
         credential: store.credentialStatus(),
         allow_file: store.dirs.allow, allow_count: Object.keys(store.loadAllow().rooms || {}).length,
         send_enabled: store.cfg.sendEnabled, bot_name: store.cfg.botName,
@@ -576,7 +589,9 @@ function registerTools() {
         audio: { ffmpeg: probe.ffmpeg, whisper_cpp: probe.whisper_cpp, model: probe.model, ready: probe.ok },
         hint: apiOk
           ? (login ? '环境就绪（已登录，能发弹幕）'
-            : '只读功能就绪。发弹幕要凭证：设置页 →「B站直播（Node）」→ 点「扫码登录」用手机 B站 App 扫一下（凭证会 AES-256-GCM 加密存本机），或手填 bili_credential.json。')
+            : (degraded
+              ? '⚠ 凭证已过期：弹幕流已降级为匿名只读（能看，不能发言/欢迎）。去设置页 →「B站直播（Node）」→ 重新扫码登录即可恢复。'
+              : '只读功能就绪。发弹幕要凭证：设置页 →「B站直播（Node）」→ 点「扫码登录」用手机 B站 App 扫一下（凭证会 AES-256-GCM 加密存本机），或手填 bili_credential.json。'))
           : ('连不上 B站：' + apiErr),
       }
     },
@@ -908,6 +923,8 @@ function registerRoutes() {
       config: store.cfg,
       has_credential: store.hasCredential(),
       logged_in: loggedIn,
+      // 凭证过期 → 弹幕流已降级匿名只读（2026-12-05 新增）：设置页要能看见这个状态
+      credential_degraded: bili.credentialExpired,
       credential: store.credentialStatus(),
       login: qrLogin ? { status: qrLogin.status, expired: qrLogin.expired, error: qrLogin.lastError || null } : { status: 'idle' },
       allow: { enforce: allow.enforce, rooms: allow.rooms },

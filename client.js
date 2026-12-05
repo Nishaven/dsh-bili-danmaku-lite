@@ -179,8 +179,11 @@ window.__ModuleLoader__.load({
         h('div', { className: 'bn-card' },
           h('div', { className: 'bn-h' }, 'B站直播 · 环境（纯 Node）',
             apiOk ? h(Tag, { ok: true }, 'B站 连接就绪') : h(Tag, { ok: false }, '连不上 B站'),
-            st.has_credential ? h(Tag, { ok: true }, '已有 B站 凭证') : h(Tag, { ok: false }, '还没有 B站 凭证'),
+            st.credential_degraded ? h(Tag, { ok: false }, '凭证已过期·匿名只读') : (st.has_credential ? h(Tag, { ok: true }, '已有 B站 凭证') : h(Tag, { ok: false }, '还没有 B站 凭证')),
           ),
+          st.credential_degraded
+            ? h('div', { className: 'bn-msg bn-msg-bad' }, '⚠ 登录凭证已过期：弹幕能看（匿名模式），但发言和进场欢迎都发不出，服务器也会频繁踢连接。下面重新扫一次码即可恢复。')
+            : null,
           h('div', { className: 'bn-mut' }, '家目录：' + st.home + '（凭证、放行名单、弹幕日志都在这，不进仓库）。这个版本不需要 Python —— 弹幕流、发送、挂机、自动陪聊都跑在 DSH 里。'),
           st.python && st.python.tried && st.python.tried[0] && st.python.tried[0].error
             ? h('div', { className: 'bn-mut' }, '连接诊断：' + st.python.tried[0].error) : null,

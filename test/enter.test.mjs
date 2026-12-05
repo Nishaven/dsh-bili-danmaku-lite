@@ -98,3 +98,27 @@ test('renderWelcome 空/异常输入不炸', () => {
   assert.ok(renderWelcome(null, { uid: '7' }).includes('7'))
   assert.equal(typeof renderWelcome('欢迎{uid}', {}), 'string')
 })
+
+/* ── 凭证过期降级（2026-12-05 线上事故回归）──
+ * 实测：SESSDATA 过期后，WS 认证包带真实 uid 会被 B站 在 ~150ms 踢断（1006），
+ * 而 uid=0 匿名认证通过。feed 必须在 credentialExpired 时用 uid=0。 */
+
+test('isLogin 检出过期 → credentialExpired 置位（供 feed 降级）', async () => {
+  const { BiliLive } = await import('../lib/bili.mjs')
+  const b = new BiliLive({ credential: { sessdata: 'x'.repeat(40), dedeuserid: '123' }, log: () => {} })
+  // mock api：nav 返回 isLogin=false
+  b.api = async () => ({ code: 0, data: { isLogin: false } })
+  assert.equal(await b.isLogin(), false)
+  assert.equal(b.credentialExpired, true, '过期凭证必须置位')
+  // 无凭证不置位
+  const b2 = new BiliLive({ credential: {}, log: () => {} })
+  b2.api = async () => ({ code: 0, data: { isLogin: false } })
+  await b2.isLogin()
+  assert.equal(b2.credentialExpired, false, '本来就匿名，不算降级')
+  // 缓存：换一个新实例打 true，10 分钟内第二次调用不打网络
+  const b3 = new BiliLive({ credential: {}, log: () => {} })
+  let calls = 0
+  b3.api = async () => { calls++; return { code: 0, data: { isLogin: true } } }
+  await b3.isLogin(); await b3.isLogin()
+  assert.equal(calls, 1, '登录态应缓存，tick 不该每次打 nav')
+})

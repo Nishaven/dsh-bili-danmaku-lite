@@ -1,6 +1,6 @@
 {
   "name": "dsh-bili-danmaku-node",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DSH B站直播弹幕插件（纯 Node 版）：看弹幕、授权发弹幕、挂机听、可选 AI 自动陪聊与可选语音转写；核心零 Python，装完即用，闲时几乎不占 CPU。",
   "license": "MIT",
   "repository": {
